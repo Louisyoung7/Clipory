@@ -15,6 +15,8 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Gui Sql Concurrent DBus Network
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-xfixes)
+# 全局快捷键：XGrabKey 被动 grab + XInput2 原始按键兜底。
+pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xi)
 
 qt_standard_project_setup()
 
@@ -78,6 +80,7 @@ target_link_libraries(clipory PRIVATE
     Qt6::Widgets
     Qt6::DBus
     PkgConfig::XCB
+    PkgConfig::X11
 )
 
 include(GNUInstallDirs)
@@ -106,7 +109,7 @@ set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)
 set(CPACK_DEBIAN_PACKAGE_DEPENDS
     "libqt6core6t64 (>= 6.4), libqt6gui6t64, libqt6widgets6t64, libqt6sql6t64, \
 libqt6sql6-sqlite, libqt6dbus6t64, libqt6concurrent6t64, libqt6svg6, libqt6network6t64, \
-libxcb1, libxcb-xfixes0, libxfixes3")
+libxcb1, libxcb-xfixes0, libxfixes3, libx11-6, libxi6")
 
 execute_process(COMMAND dpkg --print-architecture
                 OUTPUT_VARIABLE CLIPORY_DEB_ARCH

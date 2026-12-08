@@ -1,20 +1,21 @@
 #pragma once
 
-#include <QAbstractNativeEventFilter>
-#include <QByteArray>
 #include <QObject>
 #include <QString>
-#include <QVector>
 
 #include <memory>
 
-#include <xcb/xcb.h>
-
 #include "platform/HotkeySpec.h"
 
-// 通过 X11 passive grab 注册全局快捷键，支持运行期换键。
-// 仅 X11 可用；Wayland 下 grab_key 无效（见 archive/PLAN.md 已知限制）。
-class X11Hotkey : public QObject, public QAbstractNativeEventFilter
+class QSocketNotifier;
+class QTimer;
+struct _XDisplay;
+
+// 基于 X11 的全局快捷键，双通道触发：
+// 通道一 XGrabKey：正常触发，也用于发现组合键冲突；
+// 通道二 XInput2 原始按键：其他客户端主动 XGrabKeyboard 时被动 grab 收不到按键，原始事件仍能上报。
+// 仅 X11 可用；Wayland 下不工作（见 archive/PLAN.md 已知限制）。
+class X11Hotkey : public QObject
 {
     Q_OBJECT
 
@@ -29,25 +30,41 @@ public:
     bool isActive() const { return m_active; }
     HotkeySpec currentSpec() const { return m_spec; }
 
-    bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
-
 signals:
     void activated();
 
 private:
-    explicit X11Hotkey(xcb_connection_t *connection, QObject *parent);
+    explicit X11Hotkey(_XDisplay *display, QObject *parent);
 
     bool initialize();
-    xcb_keycode_t findKeycode(quint32 keysym) const; // 0 表示未找到
-    bool grabAll(quint16 baseModifiers);
+    // 按完整掩码抓取 4 种锁定位组合；失败时回滚本次 grab。
+    bool installGrab(unsigned int keycode, unsigned int modifiers);
+    // 按注册时记录的掩码释放，避免映射变化后留下收不到按键的残留 grab。
     void ungrabAll();
+    // 排空 X 事件队列：处理按键、原始按键与映射变化。
+    void pumpEvents();
+    // 键盘映射变化后按当前布局重新推导 keycode 与修饰位并重新注册。
+    void reapplyGrab();
+    // 重新注册失败时稍后自动重试，避免热键一直失效到用户手动打开设置界面。
+    void scheduleRetry();
+    // 选择 XI2 原始按键事件：不受 grab 与焦点影响。
+    bool setupRawEvents();
+    void handleRawKeyPress(unsigned int keycode);
+    // 同一次按压会被两条通道各上报一次，这个窗口内只触发一次。
+    bool claimActivation();
 
-    xcb_connection_t *m_conn = nullptr;
-    xcb_window_t m_root = XCB_NONE;
-    xcb_keycode_t m_keycode = 0;
-    quint16 m_baseModifiers = 0;
-    QVector<quint16> m_modifiers;
+    _XDisplay *m_display = nullptr;
+    QSocketNotifier *m_notifier = nullptr;
+    QTimer *m_retryTimer = nullptr;
+    unsigned long m_root = 0;
+    int m_xiOpcode = -1;
+    qint64 m_lastActivationMs = 0;
     HotkeySpec m_spec;
+    unsigned int m_keycode = 0;
+    unsigned int m_baseModifiers = 0;
+    unsigned int m_activeMasks[4] = {0, 0, 0, 0};
+    int m_activeMaskCount = 0;
+    int m_retryCount = 0;
     bool m_active = false;
-    bool m_filterInstalled = false;
+    bool m_pumping = false;
 };

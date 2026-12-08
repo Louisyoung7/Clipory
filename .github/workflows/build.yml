@@ -26,6 +26,7 @@ jobs:
             build-essential cmake pkg-config \
             qt6-base-dev libqt6sql6-sqlite libqt6svg6 \
             libxcb1-dev libxcb-xfixes0-dev libxcb-icccm4-dev libxfixes-dev \
+            libx11-dev libxi-dev \
             catch2 desktop-file-utils
 
       - name: 解析版本

@@ -164,8 +164,15 @@ int main(int argc, char *argv[])
     QString hotkeyError;
     if (!applyHotkey(savedHotkey, &hotkeyError))
         qWarning() << "全局快捷键不可用:" << hotkeyError; // 不静默改写用户配置
-    if (hotkey)
-        QObject::connect(hotkey.get(), &X11Hotkey::activated, &window, &HistoryWindow::togglePanel);
+    if (hotkey) {
+        QObject::connect(hotkey.get(), &X11Hotkey::activated, &window, [&window] {
+            // XInput2 兜底通道不受 grab 影响；设置等模态对话框打开时不再切换面板，
+            // 避免历史面板叠在对话框上。
+            if (QApplication::activeModalWidget())
+                return;
+            window.togglePanel();
+        });
+    }
 
     QString settingsHotkeyError;
     if (!applySettingsHotkey(readSequence(kSettingsHotkeySequenceKey, kDefaultSettingsHotkeySequence),
