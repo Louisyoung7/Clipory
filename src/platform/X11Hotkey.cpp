@@ -29,6 +29,8 @@ constexpr int kMaxGrabRetries = 5;
 constexpr int kGrabRetryIntervalMs = 2000;
 // 被动 grab 与 XI2 原始按键会同时上报同一次按压，这个窗口内只触发一次。
 constexpr qint64 kActivationDedupMs = 250;
+// 原始按键先等这么久：被动 grab 正常工作时，对应 KeyPress 会先到并取消兜底。
+constexpr int kRawFallbackDelayMs = 80;
 
 // 查询某个 KeySym 当前挂在哪个修饰键位上，返回 0 表示没有映射。
 unsigned int maskForKeySym(Display *display, KeySym keysym)
@@ -194,6 +196,9 @@ bool X11Hotkey::apply(const HotkeySpec &spec, QString *error)
 
     ungrabAll();
     m_active = false;
+    m_rawPending = false;
+    if (m_rawTimer)
+        m_rawTimer->stop();
 
     if (!installGrab(keycode, baseModifiers)) {
         // 新键全部被占用：尽力恢复旧键，避免用户失去已有快捷键。
@@ -223,6 +228,9 @@ void X11Hotkey::release()
 {
     m_active = false;
     m_retryCount = 0;
+    m_rawPending = false;
+    if (m_rawTimer)
+        m_rawTimer->stop();
     if (m_retryTimer)
         m_retryTimer->stop();
     ungrabAll();
@@ -280,6 +288,10 @@ void X11Hotkey::pumpEvents()
             XEvent event;
             XNextEvent(m_display, &event);
             if (event.type == KeyPress) {
+                // 被动 grab 到了：同一次按压不需要再走原始通道兜底。
+                m_rawPending = false;
+                if (m_rawTimer)
+                    m_rawTimer->stop();
                 if (m_active && claimActivation())
                     emit activated();
             } else if (event.type == GenericEvent && m_xiOpcode >= 0 &&
@@ -415,9 +427,31 @@ void X11Hotkey::handleRawKeyPress(unsigned int keycode)
     if ((state & watched) != expected)
         return;
 
-    if (!claimActivation())
+    scheduleRawActivation();
+}
+
+void X11Hotkey::scheduleRawActivation()
+{
+    // 按住不放时原始事件会连续上报；上一个触发还在去重窗口内就不再安排。
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (m_lastActivationMs > 0 && now - m_lastActivationMs < kActivationDedupMs)
         return;
-    emit activated();
+    if (m_rawPending)
+        return;
+
+    if (!m_rawTimer) {
+        m_rawTimer = new QTimer(this);
+        m_rawTimer->setSingleShot(true);
+        connect(m_rawTimer, &QTimer::timeout, this, [this] {
+            if (!m_rawPending)
+                return;
+            m_rawPending = false;
+            if (m_active && claimActivation())
+                emit activated();
+        });
+    }
+    m_rawPending = true;
+    m_rawTimer->start(kRawFallbackDelayMs);
 }
 
 bool X11Hotkey::claimActivation()

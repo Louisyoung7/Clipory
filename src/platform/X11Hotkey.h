@@ -50,15 +50,19 @@ private:
     // 选择 XI2 原始按键事件：不受 grab 与焦点影响。
     bool setupRawEvents();
     void handleRawKeyPress(unsigned int keycode);
+    // 原始按键先等一个短窗口：若被动 grab 随后送达同一次按压，就取消兜底触发。
+    void scheduleRawActivation();
     // 同一次按压会被两条通道各上报一次，这个窗口内只触发一次。
     bool claimActivation();
 
     _XDisplay *m_display = nullptr;
     QSocketNotifier *m_notifier = nullptr;
     QTimer *m_retryTimer = nullptr;
+    QTimer *m_rawTimer = nullptr;
     unsigned long m_root = 0;
     int m_xiOpcode = -1;
     qint64 m_lastActivationMs = 0;
+    bool m_rawPending = false;
     HotkeySpec m_spec;
     unsigned int m_keycode = 0;
     unsigned int m_baseModifiers = 0;
