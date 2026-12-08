@@ -26,6 +26,7 @@
 #include "platform/XcbClipboardWatcher.h"
 #include "ui/HistoryWindow.h"
 #include "ui/SettingsDialog.h"
+#include "ui/Theme.h"
 #include "ui/TrayController.h"
 
 namespace {
@@ -93,6 +94,8 @@ int main(int argc, char *argv[])
     QApplication::setDesktopFileName(QStringLiteral("clipory"));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/clipory.svg")));
     QApplication::setQuitOnLastWindowClosed(false);
+
+    Theme::install(app);
 
     migrateLegacyData();
 

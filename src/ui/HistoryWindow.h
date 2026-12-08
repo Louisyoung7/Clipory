@@ -8,17 +8,19 @@
 
 #include "core/Entry.h"
 
-class FavoriteItemDelegate;
+class HistoryItemDelegate;
 class QButtonGroup;
 class QEvent;
+class QFrame;
 class QHideEvent;
 class QKeyEvent;
 class QLabel;
 class QLineEdit;
-class QPushButton;
 class QListWidget;
 class QListWidgetItem;
+class QPushButton;
 class QShowEvent;
+class QStackedLayout;
 class Store;
 
 class HistoryWindow : public QWidget
@@ -50,17 +52,20 @@ private:
     void deleteCurrent();
     void toggleTextExpansion(QListWidgetItem *item);
     const Entry *entryById(qint64 id) const;
-    QString entryLabel(const Entry &entry, bool expanded) const;
     QPixmap thumbnail(const Entry &entry);
     void toggleStar(qint64 entryId);
 
     Store &m_store;
+    QFrame *m_panel = nullptr;
     QPushButton *m_historyTab = nullptr;
     QPushButton *m_favoriteTab = nullptr;
     QLineEdit *m_search = nullptr;
     QListWidget *m_list = nullptr;
+    QStackedLayout *m_listStack = nullptr;
+    QLabel *m_empty = nullptr;
     QLabel *m_summary = nullptr;
-    FavoriteItemDelegate *m_starDelegate = nullptr;
+    QLabel *m_hint = nullptr;
+    HistoryItemDelegate *m_delegate = nullptr;
     QHash<qint64, QVector<qint64>> m_favoriteMap;
     QHash<QString, QPixmap> m_thumbCache;
     QVector<Entry> m_entries;

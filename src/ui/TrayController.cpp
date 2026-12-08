@@ -10,6 +10,8 @@
 #include <QSystemTrayIcon>
 #include <QTimer>
 
+#include <initializer_list>
+
 #include "ui/HistoryWindow.h"
 
 namespace {
@@ -18,6 +20,16 @@ namespace {
 // 开机时第一次查询多半是“不可用”，过几秒才会注册；重试几次再放弃。
 constexpr int kTrayRetryIntervalMs = 2000;
 constexpr int kTrayRetryCount = 5;
+
+QIcon themeIcon(std::initializer_list<const char *> names)
+{
+    for (const char *name : names) {
+        const QIcon icon = QIcon::fromTheme(QString::fromLatin1(name));
+        if (!icon.isNull())
+            return icon;
+    }
+    return QIcon();
+}
 
 QIcon fallbackIcon()
 {
@@ -60,20 +72,28 @@ TrayController::TrayController(HistoryWindow *window, QObject *parent)
     m_tray->setToolTip(tr("Clipory 剪贴板历史"));
 
     m_menu = new QMenu;
-    QAction *showAction = m_menu->addAction(tr("显示历史"));
-    QAction *pauseAction = m_menu->addAction(tr("暂停记录"));
+    m_menu->setObjectName(QStringLiteral("trayMenu"));
+    const QIcon pauseIcon = themeIcon({"media-playback-pause"});
+    const QIcon resumeIcon = themeIcon({"media-playback-start"});
+
+    QAction *showAction = m_menu->addAction(themeIcon({"edit-paste", "edit-copy"}), tr("显示历史"));
+    QAction *pauseAction = m_menu->addAction(pauseIcon, tr("暂停记录"));
     pauseAction->setCheckable(true);
-    QAction *clearAction = m_menu->addAction(tr("清空历史"));
-    QAction *settingsAction = m_menu->addAction(tr("设置…"));
+    QAction *clearAction =
+        m_menu->addAction(themeIcon({"edit-clear-all", "edit-clear"}), tr("清空历史"));
+    QAction *settingsAction =
+        m_menu->addAction(themeIcon({"preferences-system", "emblem-system"}), tr("设置…"));
     m_menu->addSeparator();
-    QAction *quitAction = m_menu->addAction(tr("退出"));
+    QAction *quitAction = m_menu->addAction(themeIcon({"application-exit"}), tr("退出"));
     m_tray->setContextMenu(m_menu);
 
     connect(showAction, &QAction::triggered, this, [this] { m_window->showPanel(); });
-    connect(pauseAction, &QAction::toggled, this, [this](bool paused) {
-        m_tray->setToolTip(paused ? tr("Clipory 已暂停记录") : tr("Clipory 剪贴板历史"));
-        emit pauseToggled(paused);
-    });
+    connect(pauseAction, &QAction::toggled, this,
+            [this, pauseAction, pauseIcon, resumeIcon](bool paused) {
+                m_tray->setToolTip(paused ? tr("Clipory 已暂停记录") : tr("Clipory 剪贴板历史"));
+                pauseAction->setIcon(paused ? resumeIcon : pauseIcon);
+                emit pauseToggled(paused);
+            });
     connect(clearAction, &QAction::triggered, this, &TrayController::clearRequested);
     connect(settingsAction, &QAction::triggered, this, &TrayController::settingsRequested);
     connect(quitAction, &QAction::triggered, this, &TrayController::quitRequested);

@@ -56,12 +56,14 @@ qt_add_executable(clipory
     src/platform/X11Hotkey.cpp
     src/platform/XcbClipboardWatcher.h
     src/platform/XcbClipboardWatcher.cpp
-    src/ui/FavoriteItemDelegate.h
-    src/ui/FavoriteItemDelegate.cpp
+    src/ui/HistoryItemDelegate.h
+    src/ui/HistoryItemDelegate.cpp
     src/ui/HistoryWindow.h
     src/ui/HistoryWindow.cpp
     src/ui/SettingsDialog.h
     src/ui/SettingsDialog.cpp
+    src/ui/Theme.h
+    src/ui/Theme.cpp
     src/ui/TrayController.h
     src/ui/TrayController.cpp
 )

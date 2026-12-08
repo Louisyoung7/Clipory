@@ -1,10 +1,13 @@
 #include "ui/HistoryWindow.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCursor>
 #include <QDateTime>
 #include <QEvent>
+#include <QFrame>
+#include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHideEvent>
@@ -12,28 +15,49 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
-#include <QLoggingCategory>
 #include <QListWidget>
 #include <QMenu>
+#include <QPainter>
 #include <QPushButton>
-#include <QScrollBar>
 #include <QScreen>
+#include <QScrollBar>
 #include <QShowEvent>
+#include <QStackedLayout>
 #include <QTimer>
 #include <QVBoxLayout>
 
 #include "core/Store.h"
-#include "ui/FavoriteItemDelegate.h"
-
-Q_LOGGING_CATEGORY(lcHistory, "clipory.ui.history", QtWarningMsg)
+#include "ui/HistoryItemDelegate.h"
+#include "ui/Theme.h"
 
 namespace {
+// 用当前主题的次要文字色画搜索图标，避免依赖可能缺失的 symbolic 主题图标。
+QIcon makeSearchIcon(const QColor &color)
+{
+    constexpr int kSize = 16;
+    QPixmap pixmap(kSize, kSize);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPen pen(color);
+    pen.setWidthF(1.6);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawEllipse(QRectF(3.5, 3.5, 8.0, 8.0));
+    painter.drawLine(QPointF(10.4, 10.4), QPointF(13.2, 13.2));
+    painter.end();
+
+    return QIcon(pixmap);
+}
+
+constexpr int kShadowMargin = 16;
 constexpr int kCollapsedTextChars = 120;
 constexpr int kExpandedTextChars = 2000;
 // 显示后的短暂窗口期内忽略失活：WM 拿到焦点前会先报告一次“未激活”，
 // 直接响应会把刚弹出的面板立刻关掉。
 constexpr qint64 kAutoHideGraceMs = 200;
-}
+} // namespace
 
 HistoryWindow::HistoryWindow(Store &store, QWidget *parent)
     : QWidget(parent)
@@ -44,78 +68,100 @@ HistoryWindow::HistoryWindow(Store &store, QWidget *parent)
     // 搜索框无法直接输入），且被外部关闭后 Qt 会保留错误可见性，导致 show() 不再映射窗口。
     // 改为受 WM 管理的无边框置顶工具窗，失焦隐藏由 maybeAutoHide() 自己实现。
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
-    resize(520, 480);
+    setAttribute(Qt::WA_TranslucentBackground);
+    resize(520 + kShadowMargin * 2, 480 + kShadowMargin * 2);
+    setMinimumSize(420 + kShadowMargin * 2, 340 + kShadowMargin * 2);
 
-    const QString tabStyle = QStringLiteral(
-        "QPushButton { padding: 4px 10px; border: 1px solid #d3d8e0; border-radius: 5px; "
-        "background: #f7f8fa; color: #202124; }"
-        "QPushButton:checked { background: #e8f0fe; border-color: #9dc0f7; color: #1a73e8; }");
+    // 圆角与阴影都画在内部容器上，顶层窗口保持透明。
+    m_panel = new QFrame(this);
+    m_panel->setObjectName(QStringLiteral("panel"));
+    auto *shadow = new QGraphicsDropShadowEffect(m_panel);
+    shadow->setBlurRadius(28);
+    shadow->setOffset(0, 6);
+    shadow->setColor(Theme::colors().shadow);
+    m_panel->setGraphicsEffect(shadow);
 
-    m_historyTab = new QPushButton(tr("历史"), this);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(kShadowMargin, kShadowMargin, kShadowMargin, kShadowMargin);
+    outer->addWidget(m_panel);
+
+    auto *layout = new QVBoxLayout(m_panel);
+    layout->setContentsMargins(14, 14, 14, 12);
+    layout->setSpacing(12);
+
+    auto *segmented = new QFrame(m_panel);
+    segmented->setObjectName(QStringLiteral("segmented"));
+    segmented->setFixedHeight(30);
+    auto *segLayout = new QHBoxLayout(segmented);
+    segLayout->setContentsMargins(2, 2, 2, 2);
+    segLayout->setSpacing(2);
+
+    m_historyTab = new QPushButton(tr("历史"), segmented);
+    m_historyTab->setObjectName(QStringLiteral("segButton"));
     m_historyTab->setCheckable(true);
     m_historyTab->setChecked(true);
-    m_historyTab->setStyleSheet(tabStyle);
+    m_historyTab->setFixedHeight(26);
+    m_historyTab->setCursor(Qt::PointingHandCursor);
 
-    m_favoriteTab = new QPushButton(tr("收藏"), this);
+    m_favoriteTab = new QPushButton(tr("收藏"), segmented);
+    m_favoriteTab->setObjectName(QStringLiteral("segButton"));
     m_favoriteTab->setCheckable(true);
-    m_favoriteTab->setStyleSheet(tabStyle);
+    m_favoriteTab->setFixedHeight(26);
+    m_favoriteTab->setCursor(Qt::PointingHandCursor);
 
-    m_search = new QLineEdit(this);
+    segLayout->addWidget(m_historyTab);
+    segLayout->addWidget(m_favoriteTab);
+
+    m_search = new QLineEdit(m_panel);
+    m_search->setObjectName(QStringLiteral("search"));
     m_search->setPlaceholderText(tr("搜索剪贴板历史…"));
     m_search->setClearButtonEnabled(true);
+    m_search->setFixedHeight(30);
+    m_search->addAction(makeSearchIcon(Theme::colors().textMuted), QLineEdit::LeadingPosition);
 
     auto *topRow = new QHBoxLayout;
-    topRow->addWidget(m_historyTab);
-    topRow->addWidget(m_favoriteTab);
-    topRow->addWidget(m_search);
+    topRow->setSpacing(10);
+    topRow->addWidget(segmented);
+    topRow->addWidget(m_search, 1);
+    layout->addLayout(topRow);
 
-    m_list = new QListWidget(this);
+    m_list = new QListWidget(m_panel);
+    m_list->setObjectName(QStringLiteral("historyList"));
     m_list->setAlternatingRowColors(false);
     m_list->setTextElideMode(Qt::ElideRight);
-    m_list->setWordWrap(true);
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_list->setFocusPolicy(Qt::NoFocus);
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_list->setIconSize(QSize(64, 64));
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_list->setStyleSheet(QStringLiteral(
-        "QListWidget {"
-        "  border: none;"
-        "  background: transparent;"
-        "  outline: none;"
-        "}"
-        "QListWidget::item {"
-        "  background: #f7f8fa;"
-        "  border: 1px solid #e4e7ec;"
-        "  border-radius: 7px;"
-        "  padding: 8px 10px;"
-        "  margin: 5px 3px;"
-        "  color: #202124;"
-        "}"
-        "QListWidget::item:hover {"
-        "  background: #eef1f6;"
-        "  border-color: #d3d8e0;"
-        "}"
-        "QListWidget::item:selected {"
-        "  background: #e8f0fe;"
-        "  border-color: #9dc0f7;"
-        "  color: #1a1a1a;"
-        "}"));
+    m_list->setFrameShape(QFrame::NoFrame);
+    m_list->setSpacing(0);
+    m_list->setMouseTracking(true);
+    m_list->setUniformItemSizes(false);
 
-    m_starDelegate = new FavoriteItemDelegate(m_list, this);
-    m_list->setItemDelegate(m_starDelegate);
+    m_delegate = new HistoryItemDelegate(m_list, this);
+    m_list->setItemDelegate(m_delegate);
 
-    m_summary = new QLabel(this);
+    m_empty = new QLabel(tr("暂无剪贴记录\n复制任意内容后会自动出现在这里"), m_panel);
+    m_empty->setObjectName(QStringLiteral("emptyState"));
+    m_empty->setAlignment(Qt::AlignCenter);
+    m_empty->setWordWrap(true);
+
+    m_listStack = new QStackedLayout;
+    m_listStack->addWidget(m_list);
+    m_listStack->addWidget(m_empty);
+    layout->addLayout(m_listStack, 1);
+
+    m_summary = new QLabel(m_panel);
+    m_summary->setObjectName(QStringLiteral("summary"));
+    m_hint = new QLabel(tr("Enter 复制 · Del 删除"), m_panel);
+    m_hint->setObjectName(QStringLiteral("hint"));
 
     auto *footer = new QHBoxLayout;
     footer->addWidget(m_summary);
     footer->addStretch();
-
-    auto *layout = new QVBoxLayout(this);
-    layout->addLayout(topRow);
-    layout->addWidget(m_list);
+    footer->addWidget(m_hint);
     layout->addLayout(footer);
 
     auto *viewGroup = new QButtonGroup(this);
@@ -134,8 +180,7 @@ HistoryWindow::HistoryWindow(Store &store, QWidget *parent)
     });
 
     connect(m_search, &QLineEdit::textChanged, this, [this] { refresh(false); });
-    connect(m_starDelegate, &FavoriteItemDelegate::starToggled, this,
-            &HistoryWindow::toggleStar);
+    connect(m_delegate, &HistoryItemDelegate::starToggled, this, &HistoryWindow::toggleStar);
 
     connect(m_list, &QListWidget::itemClicked, this, &HistoryWindow::toggleTextExpansion);
     connect(m_list, &QListWidget::itemDoubleClicked, this, &HistoryWindow::activateCurrent);
@@ -169,29 +214,6 @@ HistoryWindow::HistoryWindow(Store &store, QWidget *parent)
     refresh();
 }
 
-QString HistoryWindow::entryLabel(const Entry &entry, bool expanded) const
-{
-    const QString stamp =
-        QDateTime::fromMSecsSinceEpoch(entry.createdAt).toString(QStringLiteral("MM-dd HH:mm:ss"));
-
-    switch (entry.kind) {
-    case ClipKind::Image:
-        return tr("%1  [图片] %2×%3").arg(stamp).arg(entry.width).arg(entry.height);
-    case ClipKind::Files: {
-        const QStringList paths = entry.text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-        return tr("%1  [文件] %2").arg(stamp, paths.join(QStringLiteral(" · ")));
-    }
-    case ClipKind::Text:
-        break;
-    }
-
-    QString text = entry.text.simplified();
-    const int limit = expanded ? kExpandedTextChars : kCollapsedTextChars;
-    if (text.size() > limit)
-        text = text.left(limit) + QStringLiteral("…");
-    return tr("%1  %2").arg(stamp, text);
-}
-
 const Entry *HistoryWindow::entryById(qint64 id) const
 {
     for (const Entry &entry : m_entries) {
@@ -206,18 +228,26 @@ void HistoryWindow::toggleTextExpansion(QListWidgetItem *item)
     if (!item)
         return;
 
-    const qint64 id = item->data(Qt::UserRole + 1).toLongLong();
+    const qint64 id = item->data(HistoryItemRole::Id).toLongLong();
     const Entry *entry = entryById(id);
     if (!entry || entry->kind != ClipKind::Text)
         return;
     if (entry->text.simplified().size() <= kCollapsedTextChars)
         return;
 
-    const bool expanded = m_expandedId != id;
+    const bool expanded = !item->data(HistoryItemRole::Expanded).toBool();
+    if (expanded) {
+        for (int row = 0; row < m_list->count(); ++row) {
+            QListWidgetItem *other = m_list->item(row);
+            if (other != item && other->data(HistoryItemRole::Expanded).toBool())
+                other->setData(HistoryItemRole::Expanded, false);
+        }
+    }
+
+    item->setData(HistoryItemRole::Expanded, expanded);
     m_expandedId = expanded ? id : -1;
-    item->setText(entryLabel(*entry, expanded));
     m_list->doItemsLayout();
-    m_list->scrollToItem(item);
+    m_list->scrollToItem(item, QAbstractItemView::EnsureVisible);
 }
 
 QPixmap HistoryWindow::thumbnail(const Entry &entry)
@@ -240,15 +270,43 @@ void HistoryWindow::refresh(bool preserveSelection)
 
     // 收藏切换等局部更新后刷新，保留当前选中项和滚动位置，避免列表跳回顶部。
     const qint64 selectedId = preserveSelection && m_list && m_list->currentItem()
-                                  ? m_list->currentItem()->data(Qt::UserRole + 1).toLongLong()
+                                  ? m_list->currentItem()->data(HistoryItemRole::Id).toLongLong()
                                   : -1;
     const int scrollTop = preserveSelection && m_list ? m_list->verticalScrollBar()->value() : 0;
 
     m_list->clear();
     for (const Entry &entry : m_entries) {
-        auto *item = new QListWidgetItem(entryLabel(entry, false));
-        item->setData(Qt::UserRole + 1, entry.id);
-        item->setData(Qt::UserRole + 2, m_favoriteMap.contains(entry.id));
+        QString tag;
+        QString content;
+        switch (entry.kind) {
+        case ClipKind::Image:
+            tag = tr("图片");
+            content = tr("%1 × %2").arg(entry.width).arg(entry.height);
+            break;
+        case ClipKind::Files: {
+            tag = tr("文件");
+            const QStringList paths = entry.text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            content = paths.join(QStringLiteral(" · "));
+            break;
+        }
+        case ClipKind::Text:
+            tag = tr("文本");
+            content = entry.text.simplified();
+            break;
+        }
+
+        content = content.left(kExpandedTextChars);
+        if (content.isEmpty())
+            content = tr("(空)");
+
+        auto *item = new QListWidgetItem(content);
+        item->setData(HistoryItemRole::Id, entry.id);
+        item->setData(HistoryItemRole::Favorite, m_favoriteMap.contains(entry.id));
+        item->setData(HistoryItemRole::Time, QDateTime::fromMSecsSinceEpoch(entry.createdAt)
+                                                 .toString(QStringLiteral("MM-dd HH:mm")));
+        item->setData(HistoryItemRole::Tag, tag);
+        item->setData(HistoryItemRole::Content, content);
+        item->setData(HistoryItemRole::Expanded, false);
 
         if (entry.kind == ClipKind::Image) {
             const QPixmap pixmap = thumbnail(entry);
@@ -262,7 +320,7 @@ void HistoryWindow::refresh(bool preserveSelection)
     int restoredRow = -1;
     if (selectedId >= 0) {
         for (int row = 0; row < m_list->count(); ++row) {
-            if (m_list->item(row)->data(Qt::UserRole + 1).toLongLong() == selectedId) {
+            if (m_list->item(row)->data(HistoryItemRole::Id).toLongLong() == selectedId) {
                 restoredRow = row;
                 break;
             }
@@ -274,9 +332,8 @@ void HistoryWindow::refresh(bool preserveSelection)
         m_list->setCurrentRow(0);
     m_list->verticalScrollBar()->setValue(scrollTop);
 
-    m_summary->setText(
-        tr("共 %1 条 · 点击星星收藏 · 双击或 Enter 复制 · Delete 删除 · Esc 关闭")
-            .arg(m_entries.size()));
+    m_summary->setText(tr("共 %1 条").arg(m_entries.size()));
+    m_listStack->setCurrentWidget(m_entries.isEmpty() ? m_empty : static_cast<QWidget *>(m_list));
 }
 
 void HistoryWindow::showPanel()
@@ -293,7 +350,7 @@ void HistoryWindow::showPanel()
         const int maxX = qMax(available.left(), available.right() - width() + 1);
         const int maxY = qMax(available.top(), available.bottom() - height() + 1);
         const QPoint pos(qBound(available.left(), cursor.x() - width() / 2, maxX),
-                         qBound(available.top(), cursor.y() - height() - 12, maxY));
+                         qBound(available.top(), cursor.y() - height() - kShadowMargin, maxY));
         move(pos);
     }
 
@@ -399,7 +456,6 @@ void HistoryWindow::showEvent(QShowEvent *event)
 void HistoryWindow::hideEvent(QHideEvent *event)
 {
     m_panelShown = false;
-    qCDebug(lcHistory) << "panel hidden, visible" << isVisible() << "active" << isActiveWindow();
     QWidget::hideEvent(event);
 }
 
@@ -416,7 +472,6 @@ void HistoryWindow::activateCurrent()
 {
     // 星星点击后紧跟着的双击信号不该触发复制；用时间窗覆盖事件顺序的不确定性。
     const qint64 elapsed = QDateTime::currentMSecsSinceEpoch() - m_lastStarClickAt;
-    qCDebug(lcHistory) << "activateCurrent, sinceStarClick" << elapsed;
     if (m_lastStarClickAt > 0 && elapsed >= 0 && elapsed < 600)
         return;
 
@@ -424,7 +479,7 @@ void HistoryWindow::activateCurrent()
     if (!item)
         return;
 
-    emit entryActivated(item->data(Qt::UserRole + 1).toLongLong());
+    emit entryActivated(item->data(HistoryItemRole::Id).toLongLong());
     hidePanel();
 }
 
@@ -434,7 +489,7 @@ void HistoryWindow::deleteCurrent()
     if (!item)
         return;
 
-    const qint64 id = item->data(Qt::UserRole + 1).toLongLong();
+    const qint64 id = item->data(HistoryItemRole::Id).toLongLong();
     m_store.removeEntry(id);
     refresh();
 }
@@ -444,12 +499,8 @@ void HistoryWindow::toggleStar(qint64 entryId)
     m_lastStarClickAt = QDateTime::currentMSecsSinceEpoch();
 
     const bool wasFavorite = m_favoriteMap.contains(entryId);
-    qCDebug(lcHistory) << "toggleStar" << entryId << "wasFavorite" << wasFavorite
-                       << "favoritesOnly" << m_favoritesOnly;
     m_store.setMembership(entryId, Store::kDefaultFolderId, !wasFavorite);
 
-    // 以数据库为准重建列表，保证星星状态与 m_favoriteMap 始终一致；
-    // 定位已改用 visualRect，重建不会再造成点击位置漂移。
+    // 以数据库为准重建列表，保证星星状态与 m_favoriteMap 始终一致。
     refresh();
 }
-

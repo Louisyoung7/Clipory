@@ -85,13 +85,20 @@ SettingsDialog::SettingsDialog(QWidget *parent, HotkeyApplier hotkeyApplier,
     , m_settingsHotkeyApplier(settingsHotkeyApplier)
 {
     setWindowTitle(tr("Clipory 设置"));
-    setMinimumWidth(460);
+    setObjectName(QStringLiteral("settingsDialog"));
+    setMinimumWidth(500);
 
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(20, 18, 20, 16);
+    layout->setSpacing(14);
 
     auto *generalGroup = new QGroupBox(tr("通用"), this);
     auto *generalLayout = new QVBoxLayout(generalGroup);
+    generalLayout->setContentsMargins(0, 0, 0, 0);
+    generalLayout->setSpacing(10);
     auto *generalForm = new QFormLayout;
+    generalForm->setHorizontalSpacing(12);
+    generalForm->setVerticalSpacing(8);
 
     m_autostartCheck = new QCheckBox(tr("开机时自动启动 Clipory"), generalGroup);
     generalForm->addRow(m_autostartCheck);
@@ -118,25 +125,36 @@ SettingsDialog::SettingsDialog(QWidget *parent, HotkeyApplier hotkeyApplier,
            "Super，仅支持单组组合键；系统或其他应用已占用的组合无法录制，请换一个空闲组合。"),
         generalGroup);
     hotkeyHint->setWordWrap(true);
+    hotkeyHint->setProperty("hint", true);
     generalLayout->addWidget(hotkeyHint);
     layout->addWidget(generalGroup);
 
     auto *updateGroup = new QGroupBox(tr("更新"), this);
     auto *updateLayout = new QVBoxLayout(updateGroup);
+    updateLayout->setContentsMargins(0, 0, 0, 0);
+    updateLayout->setSpacing(8);
     auto *versionLabel =
         new QLabel(tr("当前版本：%1").arg(QApplication::applicationVersion()), updateGroup);
+    versionLabel->setProperty("hint", true);
     updateLayout->addWidget(versionLabel);
 
     m_checkButton = new QPushButton(tr("检查更新"), updateGroup);
+    m_checkButton->setObjectName(QStringLiteral("primaryButton"));
+    m_checkButton->setCursor(Qt::PointingHandCursor);
+    m_checkButton->setMinimumHeight(32);
     updateLayout->addWidget(m_checkButton, 0, Qt::AlignLeft);
 
     m_statusLabel = new QLabel(tr("点击「检查更新」获取 GitHub 上的最新版本。"), updateGroup);
     m_statusLabel->setWordWrap(true);
+    m_statusLabel->setProperty("hint", true);
     updateLayout->addWidget(m_statusLabel);
     layout->addWidget(updateGroup);
 
     auto *networkGroup = new QGroupBox(tr("网络"), this);
     auto *form = new QFormLayout(networkGroup);
+    form->setContentsMargins(0, 0, 0, 0);
+    form->setHorizontalSpacing(12);
+    form->setVerticalSpacing(8);
 
     m_proxyMode = new QComboBox(networkGroup);
     m_proxyMode->addItem(tr("跟随系统 / 环境变量"), QStringLiteral("system"));
@@ -160,11 +178,15 @@ SettingsDialog::SettingsDialog(QWidget *parent, HotkeyApplier hotkeyApplier,
     auto *hint = new QLabel(tr("代理仅用于检查更新与下载更新包。GitHub 访问受限时请在此配置。"),
                             networkGroup);
     hint->setWordWrap(true);
+    hint->setProperty("hint", true);
     form->addRow(hint);
     layout->addWidget(networkGroup);
 
     auto *buttons = new QHBoxLayout;
     m_closeButton = new QPushButton(tr("关闭"), this);
+    m_closeButton->setObjectName(QStringLiteral("secondaryButton"));
+    m_closeButton->setCursor(Qt::PointingHandCursor);
+    m_closeButton->setMinimumHeight(32);
     buttons->addStretch();
     buttons->addWidget(m_closeButton);
     layout->addLayout(buttons);
