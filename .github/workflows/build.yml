@@ -11,8 +11,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
-  build:
+  deb:
+    name: 构建 deb（GCC）
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -29,35 +33,30 @@ jobs:
             libx11-dev libxi-dev \
             catch2 desktop-file-utils
 
-      - name: 解析版本
-        id: version
+      - name: 校验 tag 与项目版本
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "value=" >> "$GITHUB_OUTPUT"
+          tag_version="${GITHUB_REF_NAME#v}"
+          project_version=$(sed -n 's/^set(CLIPORY_VERSION "\([0-9][0-9.]*\)".*/\1/p' CMakeLists.txt | head -1)
+          echo "tag=$tag_version project=$project_version"
+          if [ "$tag_version" != "$project_version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME 与 CMakeLists.txt 中的版本 $project_version 不一致"
+            exit 1
           fi
 
-      - name: 配置
+      - name: 配置并构建（零警告门槛）
         run: |
-          args=(-DCMAKE_BUILD_TYPE=Release)
-          if [[ -n "${{ steps.version.outputs.value }}" ]]; then
-            args+=("-DCLIPORY_VERSION=${{ steps.version.outputs.value }}")
-          fi
-          cmake -S . -B build "${args[@]}"
-
-      - name: 构建（零警告门槛）
-        run: |
+          cmake --preset release
           set -o pipefail
-          cmake --build build --parallel "$(nproc)" 2>&1 | tee build.log
+          cmake --build --preset release --parallel "$(nproc)" 2>&1 | tee build.log
           if grep -qi 'warning:' build.log; then
             echo '::error::构建出现警告'
             grep -i 'warning:' build.log | head -20
             exit 1
           fi
 
-      - name: 测试
-        run: ctest --test-dir build --output-on-failure
+      - name: 运行单元测试
+        run: ctest --preset release
 
       - name: 校验 desktop 文件
         run: |
@@ -67,20 +66,28 @@ jobs:
       - name: 打包 deb
         run: cpack --config build/CPackConfig.cmake -B build/package
 
-      - name: 检查 deb 内容
+      - name: 校验安装包
         run: |
           deb=$(ls build/package/*.deb | head -1)
           dpkg-deb -I "$deb"
           dpkg-deb -c "$deb"
           deb_version=$(dpkg-deb -f "$deb" Version)
-          echo "deb 版本: $deb_version"
-          if [[ -n "${{ steps.version.outputs.value }}" && "$deb_version" != "${{ steps.version.outputs.value }}" ]]; then
-            echo "::error::deb 版本 $deb_version 与 tag 不一致"
+          echo "包版本: $deb_version"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$deb_version" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::deb 版本 $deb_version 与 tag $GITHUB_REF_NAME 不一致"
             exit 1
           fi
-          dpkg-deb -x "$deb" /tmp/clipory-root
-          if readelf -d /tmp/clipory-root/usr/bin/clipory | grep -qi runpath; then
-            echo '::error::deb 内二进制仍带 RUNPATH'
+
+          root=$(mktemp -d)
+          dpkg-deb -x "$deb" "$root"
+          if ldd "$root/usr/bin/clipory" | grep -q "not found"; then
+            echo "::error::安装包内存在未解析的依赖"
+            ldd "$root/usr/bin/clipory" | grep "not found"
+            exit 1
+          fi
+          if readelf -d "$root/usr/bin/clipory" | grep -qi runpath; then
+            echo "::error::deb 内二进制仍带 RUNPATH"
+            readelf -d "$root/usr/bin/clipory" | grep -E 'RUNPATH|RPATH' || true
             exit 1
           fi
 
@@ -91,7 +98,7 @@ jobs:
           sha256sum -c checksums.sha256
           cat checksums.sha256
 
-      - name: 上传 deb
+      - name: 上传构建产物
         uses: actions/upload-artifact@v4
         with:
           name: clipory-deb
@@ -99,3 +106,54 @@ jobs:
             build/package/*.deb
             build/package/checksums.sha256
           if-no-files-found: error
+
+  clang:
+    name: Clang 构建与测试
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang build-essential cmake pkg-config \
+            qt6-base-dev libqt6sql6-sqlite libqt6svg6 \
+            libxcb1-dev libxcb-xfixes0-dev libxcb-icccm4-dev libxfixes-dev \
+            libx11-dev libxi-dev \
+            catch2
+
+      - name: 配置并构建
+        run: |
+          cmake --preset release
+          cmake --build --preset release --parallel "$(nproc)"
+
+      - name: 运行单元测试
+        run: ctest --preset release
+
+  release:
+    name: 创建草稿 Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: deb
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: clipory-deb
+          path: dist
+
+      - name: 创建草稿 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.deb
+            dist/*.sha256
+          draft: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
