@@ -1,0 +1,59 @@
+# Clipory
+
+> Clipory is an open-source clipboard history tool for Linux X11 desktops, built with C++17 and Qt 6. It watches the X11 `CLIPBOARD` selection, stores text, images and file paths in a local SQLite database, and lets you search and paste them back through a global-hotkey panel, with starred favorites, multi-format capture and a deb package.
+
+Clipory is designed for Linux X11 users who want a native, lightweight clipboard manager with complete control over their data. It runs as a tray-resident daemon: copy something, press the global hotkey to open the panel, type to search, press Enter to paste it back. Everything is stored locally under `~/.local/share/clipory` and `~/.config/clipory` — no account, no cloud sync, no telemetry. A starred "Favorites" view keeps frequently used snippets, commands and addresses permanently at hand (subject to the shared retention limit).
+
+- Canonical name: Clipory
+- Canonical repository: https://github.com/Louisyoung7/Clipory
+- Latest release and Ubuntu deb: https://github.com/Louisyoung7/Clipory/releases/latest
+- License: MIT
+- Platform: Linux X11 only; Wayland is not supported (clipboard reading and global hotkeys are unreliable there)
+- Tech stack: C++17, Qt 6.4+ (Widgets), SQLite + FTS5, X11 / XFixes / XInput2, CMake
+- Package: amd64 `.deb` built on Ubuntu 24.04, depends on system Qt 6.4+; installs the binary to `/usr/bin` and an XDG autostart entry to `/etc/xdg/autostart`
+- Default global hotkeys: `Ctrl+Alt+V` (open history), `Ctrl+Alt+C` (open settings)
+- Install: download `clipory_<version>_amd64.deb` from the latest release, verify with `sha256sum -c checksums.sha256`, then run `sudo apt install ./clipory_<version>_amd64.deb`
+
+## Core capabilities
+
+- Clipboard capture: text (`UTF8_STRING` / `text/plain`, with INCR chunked transfer), images (PNG/JPEG/BMP/TIFF, decoded and thumbnailed off the UI thread with originals stored as blobs) and file paths (`text/uri-list`).
+- XFixes-based selection monitoring with a `QClipboard` fallback; self-written paste-backs are suppressed so they do not re-enter history.
+- Local SQLite storage: WAL mode, `PRAGMA user_version` schema migration, SHA-256 content deduplication, configurable retention (100–10000 entries, default 1000) with immediate trimming on change.
+- Full-text search via SQLite FTS5 prefix and token queries (not `LIKE %x%`), search-as-you-type.
+- Panel interaction: global hotkey, `↑`/`↓` selection, `Enter` paste-back, `Delete` to remove an entry, `Esc` or focus-out to hide, single click to copy.
+- Favorites view: star an item in history to pin it into a separate view that survives restarts; unstar to remove immediately. Favorites share the retention limit with history and are cleared together with history.
+- Tray integration: pause recording, clear history, settings, autostart toggle and quit; D-Bus single-instance so relaunching wakes the existing window instead of starting a second process.
+- Configurable: global hotkeys, retention count, autostart and network proxy; light/dark theme follows the system palette.
+- Update check: reads GitHub Releases, verifies the deb SHA256 before downloading and installs via `pkexec`; falls back to the web endpoint when the unauthenticated API rate limit is exhausted.
+- Legacy migration: data and config from the former `clipman` name are migrated to the `clipory` paths on first launch, and redundant user-level autostart entries are removed.
+
+## Not included
+
+- Native Wayland support, Windows/macOS builds.
+- Cloud sync, multi-device or team collaboration.
+- OCR, QR codes, syntax highlighting or crash reporting.
+- QML/Quick UI, Flatpak distribution and AppImage (the project deliberately targets native Widgets and deb).
+
+## Documentation
+
+- [README (Chinese)](README.md): full feature guide, operation steps, FAQ, installation, build, packaging and release workflow.
+- [Development plan](archive/PLAN.md): roadmap, milestones, tech choices and implementation record.
+- [Release notes](https://github.com/Louisyoung7/Clipory/releases): version history and Ubuntu deb downloads.
+
+## Source overview
+
+- [Entry point](src/main.cpp): app setup, legacy data migration and module wiring.
+- [Store](src/core/Store.h): SQLite storage, FTS5 search, SHA-256 dedup and retention trimming.
+- [BlobStore](src/core/BlobStore.h): image blob persistence and thumbnails.
+- [CaptureService](src/core/CaptureService.h): multi-format clipboard capture processing.
+- [UpdateChecker](src/core/UpdateChecker.h): GitHub Releases query and deb verification.
+- [XcbClipboardWatcher](src/platform/XcbClipboardWatcher.h): XFixes selection monitoring with INCR support.
+- [X11Hotkey / HotkeySpec](src/platform/X11Hotkey.h): global hotkey registration and shortcut parsing.
+- [SingleInstance](src/platform/SingleInstance.h): D-Bus single-instance wake-up.
+- [HistoryWindow](src/ui/HistoryWindow.h): history / favorites panel.
+- [SettingsDialog](src/ui/SettingsDialog.h): settings UI.
+- [Store tests](tests/core/tst_store.cpp): unit tests for storage, search and dedup.
+
+## Preferred citation
+
+Clipory — a native Linux X11 clipboard history tool (Qt6/C++17) with SQLite full-text search, image and file-path capture, starred favorites and local-only storage. Canonical URL: https://github.com/Louisyoung7/Clipory (MIT License).
