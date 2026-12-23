@@ -25,6 +25,7 @@
 #include <QStackedLayout>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include "core/Store.h"
 #include "ui/HistoryItemDelegate.h"
@@ -349,8 +350,12 @@ void HistoryWindow::showPanel()
         const QRect available = screen->availableGeometry();
         const int maxX = qMax(available.left(), available.right() - width() + 1);
         const int maxY = qMax(available.top(), available.bottom() - height() + 1);
+        // 纵向让面板底边贴住光标下方：窗口底部留白（kShadowMargin）包含光标位置，
+        // 唤起后原地滚轮仍落在本窗口上，由 wheelEvent 转发给列表；
+        // 若仍把窗口放在光标上方并留 kShadowMargin 间隙，光标会落在窗口外，
+        // 滚轮事件会送给后面的窗口，面板看起来完全滚不动。
         const QPoint pos(qBound(available.left(), cursor.x() - width() / 2, maxX),
-                         qBound(available.top(), cursor.y() - height() - kShadowMargin, maxY));
+                         qBound(available.top(), cursor.y() - height() + kShadowMargin, maxY));
         move(pos);
     }
 
@@ -381,6 +386,12 @@ void HistoryWindow::togglePanel()
 
 bool HistoryWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    // 搜索框等控件不消费滚轮，但事件不会自动传给列表，这里直接转发。
+    if (watched == m_search && event->type() == QEvent::Wheel) {
+        forwardWheelToHistory(static_cast<QWheelEvent *>(event));
+        return true;
+    }
+
     if ((watched != m_search && watched != m_list) || event->type() != QEvent::KeyPress)
         return QWidget::eventFilter(watched, event);
 
@@ -466,6 +477,23 @@ void HistoryWindow::keyPressEvent(QKeyEvent *event)
         return;
     }
     QWidget::keyPressEvent(event);
+}
+
+void HistoryWindow::wheelEvent(QWheelEvent *event)
+{
+    // 光标落在面板的留白、标签等非列表区域时，滚轮事件会冒泡到这里；
+    // 统一转发给列表视口，保证光标在面板任意位置都能滚动历史记录。
+    forwardWheelToHistory(event);
+}
+
+void HistoryWindow::forwardWheelToHistory(QWheelEvent *event)
+{
+    if (m_listStack->currentWidget() != m_list) {
+        event->ignore();
+        return;
+    }
+    QCoreApplication::sendEvent(m_list->viewport(), event);
+    event->accept();
 }
 
 void HistoryWindow::activateCurrent()

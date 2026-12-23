@@ -1,11 +1,16 @@
 #include <QtTest>
 
 #include <QAbstractItemModel>
+#include <QApplication>
+#include <QCursor>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QWheelEvent>
 
 #include <memory>
 
@@ -19,6 +24,14 @@ QPoint starPoint(QListWidget *list, int row)
     const QRect rect = list->visualRect(list->model()->index(row, 0));
     const int right = qMin(rect.right(), list->width() - 1);
     return QPoint(right - 16, rect.top() + 16);
+}
+
+void sendWheel(QWidget *target, int deltaY = -120)
+{
+    const QPoint pos = target->rect().center();
+    QWheelEvent event(QPointF(pos), QPointF(target->mapToGlobal(pos)), QPoint(),
+                      QPoint(0, deltaY), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(target, &event);
 }
 
 QPushButton *tabButton(HistoryWindow &window, const QString &text)
@@ -51,9 +64,13 @@ private slots:
     void toggleShowsPanelAfterExternalHide();
     void showPanelTwiceStaysVisible();
     void showPanelFocusesSearch();
+    void wheelOverListScrolls();
+    void wheelOverPanelChromeScrolls();
+    void wheelWorksRightAfterShowPanel();
 
 private:
     void seed(const QStringList &texts);
+    void seedLong(int count);
 
     std::unique_ptr<QTemporaryDir> m_temp;
     std::unique_ptr<Store> m_store;
@@ -87,6 +104,14 @@ void TestHistoryWindow::seed(const QStringList &texts)
         item.valid = true;
         QVERIFY(m_store->addItem(item));
     }
+}
+
+void TestHistoryWindow::seedLong(int count)
+{
+    QStringList texts;
+    for (int i = 0; i < count; ++i)
+        texts << QStringLiteral("entry %1 with some longer text content to fill rows").arg(i);
+    seed(texts);
 }
 
 void TestHistoryWindow::refreshListsEntries()
@@ -267,6 +292,65 @@ void TestHistoryWindow::showPanelFocusesSearch()
 
     window.showPanel();
     QTRY_VERIFY(search->hasFocus());
+}
+
+void TestHistoryWindow::wheelOverListScrolls()
+{
+    seedLong(40);
+
+    HistoryWindow window(*m_store);
+    window.show();
+    auto *list = window.findChild<QListWidget *>();
+    QVERIFY(list);
+    QTRY_VERIFY(list->verticalScrollBar()->maximum() > 0);
+
+    sendWheel(list->viewport());
+    QVERIFY(list->verticalScrollBar()->value() > 0);
+}
+
+void TestHistoryWindow::wheelOverPanelChromeScrolls()
+{
+    seedLong(40);
+
+    HistoryWindow window(*m_store);
+    window.show();
+    auto *list = window.findChild<QListWidget *>();
+    auto *search = window.findChild<QLineEdit *>();
+    QVERIFY(list);
+    QVERIFY(search);
+    QTRY_VERIFY(list->verticalScrollBar()->maximum() > 0);
+
+    // 顶部/底部的标签与留白不消费滚轮，事件会冒泡到窗口本身。
+    QScrollBar *bar = list->verticalScrollBar();
+    sendWheel(&window);
+    QVERIFY(bar->value() > 0);
+
+    const int afterHint = bar->value();
+    sendWheel(search);
+    QVERIFY(bar->value() > afterHint);
+}
+
+void TestHistoryWindow::wheelWorksRightAfterShowPanel()
+{
+    seedLong(40);
+
+    // 面板唤起时光标必须在窗口（底部留白）之内，否则滚轮事件会送给后面的窗口。
+    QCursor::setPos(640, 300);
+    HistoryWindow window(*m_store);
+    window.showPanel();
+    QVERIFY(window.isVisible());
+    QVERIFY(window.geometry().contains(QCursor::pos()));
+
+    auto *list = window.findChild<QListWidget *>();
+    QVERIFY(list);
+    QTRY_VERIFY(list->verticalScrollBar()->maximum() > 0);
+
+    const QPoint local = window.mapFromGlobal(QCursor::pos());
+    QWidget *underCursor = window.childAt(local);
+    if (!underCursor)
+        underCursor = &window;
+    sendWheel(underCursor);
+    QVERIFY(list->verticalScrollBar()->value() > 0);
 }
 
 QTEST_MAIN(TestHistoryWindow)

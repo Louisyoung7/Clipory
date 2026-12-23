@@ -21,6 +21,7 @@ class QListWidgetItem;
 class QPushButton;
 class QShowEvent;
 class QStackedLayout;
+class QWheelEvent;
 class Store;
 
 class HistoryWindow : public QWidget
@@ -44,6 +45,7 @@ protected:
     void hideEvent(QHideEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
 
 private:
     // 面板被显示后失去激活即隐藏（代替 Qt::Popup 的“点外部关闭”）。
@@ -54,6 +56,7 @@ private:
     const Entry *entryById(qint64 id) const;
     QPixmap thumbnail(const Entry &entry);
     void toggleStar(qint64 entryId);
+    void forwardWheelToHistory(QWheelEvent *event);
 
     Store &m_store;
     QFrame *m_panel = nullptr;
